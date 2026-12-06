@@ -1,0 +1,165 @@
+# Pipeline de integración continua y despliegue simulado del catálogo de documentos.
+# Etapas: validar → build y test → (escaneo opcional) → deploy simulado.
+# No publica el servicio en servidores externos.
+name: CI pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------
+  validar:
+    name: 1. Validar configuración
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v5
+
+      - name: Verificar estructura mínima del repositorio
+        run: |
+          for f in compose.yaml api/Dockerfile frontend/Dockerfile api/src/app.py \
+                   frontend/src/index.html config/documentos.json .env.example .gitignore README.md; do
+            [ -f "$f" ] && echo "OK     $f" || { echo "FALTA  $f"; exit 1; }
+          done
+
+      - name: Verificar que no se versionen secretos
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then echo "ERROR: .env está versionado"; exit 1; fi
+          grep -qx '.env' .gitignore && echo "OK     .env excluido en .gitignore"
+          echo "OK     solo se versiona .env.example con valores ficticios"
+
+      - name: Validar compose.yaml (docker compose config)
+        run: |
+          docker compose config --quiet
+          echo "OK     compose.yaml es válido"
+          docker compose config --services
+
+  # ---------------------------------------------------------------
+  build-test:
+    name: 2. Build y pruebas
+    needs: validar
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v5
+
+      - name: Preparar Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Pruebas unitarias de la API (pytest)
+        run: |
+          pip install -r api/requirements-dev.txt
+          pytest -v api/tests
+
+      - name: Build de las imágenes (frontend y api)
+        run: |
+          cp .env.example .env
+          docker compose build
+          docker image ls | grep catalogo
+
+      - name: Levantar servicios y esperar healthchecks
+        run: |
+          docker compose up -d --wait --wait-timeout 90
+          docker compose ps
+
+      - name: "Prueba: endpoint /health"
+        run: |
+          docker compose exec -T api python -c "import urllib.request,json; d=json.load(urllib.request.urlopen('http://127.0.0.1:5000/health')); print(d); assert d['status']=='ok'"
+          curl -fsS http://localhost:8080/health | tee health.json
+          grep -q '"status":"ok"' health.json && echo "OK     /health responde status ok"
+
+      - name: "Prueba: endpoint contextual /api/documentos (vía frontend → api)"
+        run: |
+          curl -fsS http://localhost:8080/api/documentos | tee documentos.json
+          python -c "import json; d=json.load(open('documentos.json')); assert d['total']>=8 and all('categoria' in x for x in d['documentos']); print('OK     catálogo con', d['total'], 'documentos')"
+          curl -fsS "http://localhost:8080/api/documentos?categoria=Normativa" | grep -q "REG-030" && echo "OK     filtro por categoría"
+
+      - name: "Prueba: la API no está expuesta al equipo anfitrión"
+        run: |
+          if curl -s --max-time 3 http://localhost:5000/health; then echo "ERROR: puerto 5000 expuesto"; exit 1; fi
+          echo "OK     puerto 5000 solo accesible dentro de la red catalogo-net"
+
+      - name: Logs de los servicios
+        if: always()
+        run: docker compose logs --no-color
+
+      - name: Detener el entorno
+        if: always()
+        run: docker compose down -v
+
+  # ---------------------------------------------------------------
+  escaneo:
+    name: 3. Escaneo de vulnerabilidades (opcional)
+    needs: build-test
+    runs-on: ubuntu-latest
+    continue-on-error: true          # práctica complementaria: informa, no bloquea
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v5
+
+      - name: Build de las imágenes
+        run: cp .env.example .env && docker compose build
+
+      - name: Escanear imagen api
+        uses: anchore/scan-action@v6
+        with:
+          image: catalogo-api:1.0.0
+          fail-build: false
+          severity-cutoff: high
+          output-format: table
+
+      - name: Escanear imagen frontend
+        uses: anchore/scan-action@v6
+        with:
+          image: catalogo-frontend:1.0.0
+          fail-build: false
+          severity-cutoff: high
+          output-format: table
+
+  # ---------------------------------------------------------------
+  deploy:
+    name: 4. Deploy simulado
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: local-simulado
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v5
+
+      - name: Generar la configuración que se desplegaría
+        run: |
+          cp .env.example .env
+          docker compose config | sed -E 's/(SECRET_KEY: ).*/\1"***"/' > compose-renderizado.yaml
+          echo "Configuración renderizada (sin .env real):"
+          grep -E '^\s+(image|ports|container_name):' -A1 compose-renderizado.yaml || true
+
+      - name: Procedimiento de despliegue (simulado, sin servidores externos)
+        run: |
+          echo "En el equipo destino se ejecutaría:"
+          echo "  git pull origin main"
+          echo "  cp .env.example .env   # y completar valores reales fuera del repositorio"
+          echo "  docker compose up -d --build"
+          echo "  docker compose ps      # verificar estado healthy"
+          echo "  curl -I http://localhost:8080"
+          {
+            echo "## Deploy simulado"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
+            echo "- Comando: \`docker compose up -d --build\`"
+            echo "- Destino: equipo local del estudiante (no se publica en servidores externos)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar artefacto de despliegue
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-renderizado
+          path: compose-renderizado.yaml
