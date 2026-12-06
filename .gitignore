@@ -1,0 +1,18 @@
+# Variables de entorno reales (pueden contener credenciales)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Editor y sistema
+.vscode/
+.idea/
+.DS_Store
+
+# Registros locales
+*.log
