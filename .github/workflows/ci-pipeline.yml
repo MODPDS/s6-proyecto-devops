@@ -35,6 +35,9 @@ jobs:
           grep -qx '.env' .gitignore && echo "OK     .env excluido en .gitignore"
           echo "OK     solo se versiona .env.example con valores ficticios"
 
+      - name: Crear .env desde la plantilla (valores ficticios)
+        run: cp .env.example .env
+
       - name: Validar compose.yaml (docker compose config)
         run: |
           docker compose config --quiet
