@@ -91,13 +91,31 @@ jobs:
           if curl -s --max-time 3 http://localhost:5000/health; then echo "ERROR: puerto 5000 expuesto"; exit 1; fi
           echo "OK     puerto 5000 solo accesible dentro de la red catalogo-net"
 
+      - name: "Prueba: escalado de la API a 3 réplicas y balanceo"
+        run: |
+          docker compose -f compose.yaml -f compose.escalado.yaml up -d --scale api=3 --wait --wait-timeout 90
+          docker compose -f compose.yaml -f compose.escalado.yaml ps
+          for i in $(seq 1 9); do
+            curl -fsS http://localhost:8080/api/documentos | python -c "import json,sys; print(json.load(sys.stdin)['origen'])"
+          done | sort | uniq -c | tee replicas.txt
+          [ "$(wc -l < replicas.txt)" -ge 2 ] && echo "OK     las consultas se reparten entre réplicas de la API"
+
+      - name: "Prueba: disponibilidad ante la caída de una réplica"
+        run: |
+          docker compose -f compose.yaml -f compose.escalado.yaml exec -T --index 1 api python -c "import os,signal; os.kill(1, signal.SIGTERM)"
+          for i in $(seq 1 10); do curl -fsS -o /dev/null http://localhost:8080/api/documentos; done
+          echo "OK     10/10 consultas respondidas con una réplica caída"
+          sleep 15
+          docker compose -f compose.yaml -f compose.escalado.yaml ps
+          docker inspect -f '{{.Name}} reinicios={{.RestartCount}}' catalogo-documentos-api-1
+
       - name: Logs de los servicios
         if: always()
-        run: docker compose logs --no-color
+        run: docker compose -f compose.yaml -f compose.escalado.yaml logs --no-color --tail 40
 
       - name: Detener el entorno
         if: always()
-        run: docker compose down -v
+        run: docker compose -f compose.yaml -f compose.escalado.yaml down -v
 
   # ---------------------------------------------------------------
   escaneo:
