@@ -28,6 +28,7 @@ s6-proyecto-devops/
 ├── config/documentos.json   # catálogo simulado (volumen de solo lectura)
 ├── .github/workflows/ci-pipeline.yml
 ├── compose.yaml         # definición declarativa comentada
+├── compose.escalado.yaml  # override para réplicas de la API
 ├── .env.example         # plantilla con valores ficticios
 ├── .gitignore           # excluye .env real
 ├── evidencias/          # capturas y registros
@@ -100,13 +101,46 @@ docker compose down          # elimina contenedores y red (conserva el volumen a
 docker compose down -v       # además elimina el volumen
 ```
 
+## 6. Ciclo de vida y supervisión de los contenedores
+
+| Etapa | Comando | Qué ocurre |
+|---|---|---|
+| Crear e iniciar | `docker compose up -d --build` | Construye imágenes, crea red, volumen y contenedores, y los inicia |
+| Supervisar estado | `docker compose ps` · `docker inspect --format '{{.State.Health.Status}}' catalogo-api` | Estado `running`/`healthy` de cada servicio |
+| Supervisar recursos | `docker stats --no-stream` | CPU, memoria y red por contenedor |
+| Supervisar eventos | `docker events --since 10m --filter type=container` | Historial de creación, inicio, healthchecks y reinicios |
+| Reiniciar | `docker compose restart api` | Reinicia el servicio sin recrearlo |
+| Detener | `docker compose stop` | Contenedores en estado `exited`, se conservan |
+| Eliminar | `docker compose down` (`-v` borra volúmenes) | Elimina contenedores y red |
+
+## 7. Escalado y disponibilidad (orquestación)
+
+`compose.escalado.yaml` sobrescribe `compose.yaml` (sin modificarlo) para permitir réplicas de la API:
+
+```bash
+docker compose -f compose.yaml -f compose.escalado.yaml up -d --scale api=3
+docker compose -f compose.yaml -f compose.escalado.yaml ps        # 3 réplicas healthy
+for i in 1 2 3 4 5 6; do curl -s localhost:8080/api/documentos | grep -o '"origen":"[^"]*"'; done
+```
+
+Nginx resuelve `api` con el DNS interno de Docker (127.0.0.11) y reparte las consultas entre las réplicas.
+Para comprobar la disponibilidad, se detiene el proceso de una réplica; `restart: unless-stopped` la reinicia
+y las demás siguen atendiendo:
+
+```bash
+docker compose -f compose.yaml -f compose.escalado.yaml exec --index 1 api python -c "import os,signal; os.kill(1, signal.SIGTERM)"
+docker compose -f compose.yaml -f compose.escalado.yaml ps        # api-1 vuelve a healthy
+docker inspect -f '{{.RestartCount}}' catalogo-documentos-api-1  # reinicios = 1
+```
+
 ## Pipeline CI/CD (GitHub Actions)
 
 Archivo `.github/workflows/ci-pipeline.yml`, se activa con `push` y `pull_request` hacia `main`:
 
 1. **Validar configuración**: estructura, ausencia de `.env` versionado y `docker compose config`.
 2. **Build y pruebas**: `pytest`, `docker compose build`, `up --wait`, pruebas de `/health`
-   y `/api/documentos`, verificación de que el puerto 5000 no está expuesto, logs y `down`.
+   y `/api/documentos`, verificación de que el puerto 5000 no está expuesto, escalado a 3 réplicas
+   con balanceo, prueba de disponibilidad ante la caída de una réplica, logs y `down`.
 3. **Escaneo de vulnerabilidades (opcional)**: Grype sobre las imágenes `frontend` y `api` (informativo).
 4. **Deploy simulado** (solo `push` a `main`): genera la configuración renderizada (con
    `SECRET_KEY` enmascarada) y muestra el procedimiento `docker compose up -d --build`;
