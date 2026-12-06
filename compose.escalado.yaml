@@ -1,0 +1,12 @@
+# =====================================================================
+#  Archivo de sobrescritura (override) para escalar el servicio "api".
+#  Se combina con compose.yaml sin modificarlo:
+#    docker compose -f compose.yaml -f compose.escalado.yaml up -d --scale api=3
+#  Docker Compose crea 3 réplicas de la API; Nginx (frontend) resuelve el
+#  nombre "api" a las 3 direcciones de la red interna y reparte las
+#  consultas entre ellas (balanceo round-robin).
+# =====================================================================
+services:
+  api:
+    # Un nombre fijo impide crear varias réplicas: se elimina solo aquí.
+    container_name: !reset null
