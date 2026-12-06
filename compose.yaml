@@ -1,0 +1,83 @@
+# =====================================================================
+#  Catálogo de documentos – definición declarativa de la infraestructura
+#  Arquitectura: navegador → frontend (Nginx) → api (Python Flask)
+#  Uso:  cp .env.example .env  &&  docker compose up -d --build
+#  Acceso: http://localhost:8080
+# =====================================================================
+
+# Nombre del proyecto: prefijo de contenedores, red y volúmenes.
+name: catalogo-documentos
+
+services:
+
+  # -------------------------------------------------------------------
+  # API: entrega el catálogo simulado (/api/documentos) y su estado
+  # (/health). NO publica puertos al equipo anfitrión: solo es accesible
+  # dentro de la red interna "catalogo-net" con el nombre "api".
+  # -------------------------------------------------------------------
+  api:
+    build:
+      context: ./api                # carpeta con el Dockerfile de la API
+    image: catalogo-api:${APP_VERSION:-1.0.0}
+    container_name: catalogo-api
+    expose:
+      - "5000"                      # puerto interno (no se mapea al host)
+    environment:                    # variables leídas desde .env
+      APP_ENV: ${APP_ENV:-desarrollo}
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_DIR: /app/logs
+      DATA_FILE: /app/data/documentos.json
+      # Valor sensible: obligatorio y sin valor por defecto. Si falta el
+      # archivo .env, "docker compose config" se detiene con un error.
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY en el archivo .env}
+    volumes:
+      # Datos simulados montados en solo lectura (bind mount).
+      - ./config/documentos.json:/app/data/documentos.json:ro
+      # Volumen con nombre para conservar el registro de consultas.
+      - api-logs:/app/logs
+    networks:
+      - catalogo-net
+    healthcheck:                    # Docker consulta /health periódicamente
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped         # se reinicia ante fallos, salvo si se detiene a mano
+
+  # -------------------------------------------------------------------
+  # Frontend: Nginx sirve la interfaz y reenvía /api y /health al
+  # servicio "api" usando su nombre de servicio (no localhost).
+  # -------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+    image: catalogo-frontend:${APP_VERSION:-1.0.0}
+    container_name: catalogo-frontend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80" # único puerto expuesto: host 8080 → contenedor 80
+    environment:
+      APP_ENV: ${APP_ENV:-desarrollo}
+    depends_on:
+      api:
+        condition: service_healthy  # espera a que la API esté sana antes de iniciar
+    networks:
+      - catalogo-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+# Red propia tipo bridge: aísla los servicios y habilita la resolución DNS
+# por nombre de servicio (frontend → api).
+networks:
+  catalogo-net:
+    driver: bridge
+
+# Volumen gestionado por Docker: persiste aunque se eliminen los contenedores.
+volumes:
+  api-logs:

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catálogo de documentos</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Catálogo de documentos</h1>
+      <p>Unidad administrativa · versión vigente de cada documento de consulta</p>
+    </div>
+    <div id="estado" class="estado cargando">Comprobando servicio…</div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Categorías</h2>
+      <div id="categorias" class="chips"></div>
+    </section>
+
+    <section class="panel">
+      <div class="barra">
+        <h2 id="titulo-tabla">Todos los documentos</h2>
+        <span id="total"></span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Código</th><th>Título</th><th>Categoría</th><th>Versión</th><th>Actualizado</th><th>Responsable</th><th>Formato</th></tr>
+        </thead>
+        <tbody id="tabla"><tr><td colspan="7">Cargando catálogo…</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="panel tecnico">
+      <h2>Comunicación entre servicios</h2>
+      <p>Navegador → <b>frontend</b> (Nginx, puerto 8080) → <b>api</b> (Flask, puerto interno 5000, red <code>catalogo-net</code>)</p>
+      <p id="origen">Esperando respuesta de la API…</p>
+    </section>
+  </main>
+
+  <footer>Datos simulados para fines académicos · Proyecto DevOps Semana 6</footer>
+  <script src="app.js"></script>
+</body>
+</html>
